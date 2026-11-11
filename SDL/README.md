@@ -37,6 +37,17 @@ through `InstallLazyFunctionCreator`. `make irgen` regenerates the file;
 `make -B irgen IRGEN_OPT=-O0` uses another opt level. Attributes, metadata and
 lifetime/noalias hint intrinsics are not rebuilt.
 
+### Own ISA (RD)
+
+[asm/ISA.md](asm/ISA.md) describes an instruction set derived from the trace
+statistics; [asm/app.s](asm/app.s) is the logic module rewritten in it.
+
+```
+make asm-sim                  # build build/rd-asm (interpreter, SDL backend)
+./build/rd-asm asm/app.s      # optional --stats: dynamic opcode counts
+make asm-check                # headless: native vs app.s pixel hash must match
+```
+
 ## Controls
 
 | Key     | Action              |
@@ -54,4 +65,5 @@ src/
 └── logic/        # Gray-Scott simulation
 trace/            # IR use-trace pass, runtime, analysis and collected stats
 irgen/            # ir2cpp (IR -> IRBuilder C++), generated app_ir_gen.cpp, stub backend
+asm/              # RD ISA: description, app.s, assembler, interpreter
 ```

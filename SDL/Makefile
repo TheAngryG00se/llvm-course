@@ -131,6 +131,33 @@ jit-check: $(BUILD_DIR)/rd-stub $(BUILD_DIR)/rd-jit-stub
 	echo "native: $$native" && echo "jit:    $$jit" && \
 	if [ "$$native" = "$$jit" ]; then echo "jit-check: OK"; else echo "jit-check: MISMATCH"; exit 1; fi
 
+# RD ISA (asm/ISA.md): app() rewritten in our own assembler (asm/app.s) and
+# an interpreter that runs it by calling the instruction-emulating functions.
+# -ffp-contract=off: keeps a*b+c two roundings, bit-exact with native -O2.
+.PHONY: asm-sim asm-check asm-stats
+
+ASM_DIR := asm
+ASM_CXX := clang++ -std=c++17 -O2 -Wall -Wextra -ffp-contract=off $(INCLUDES)
+ASM_COMMON := $(ASM_DIR)/asm_parser.cpp $(ASM_DIR)/machine.cpp
+ASM_DEPS := $(ASM_COMMON) $(ASM_DIR)/isa.h $(ASM_DIR)/asm_parser.h $(ASM_DIR)/machine.h
+
+asm-sim: $(BUILD_DIR)/rd-asm
+
+$(BUILD_DIR)/rd-asm: $(ASM_DIR)/asm_sim.cpp $(ASM_DEPS) $(BUILD_DIR)/app_sdl.o
+	$(ASM_CXX) $(ASM_DIR)/asm_sim.cpp $(ASM_COMMON) $(BUILD_DIR)/app_sdl.o -o $@ $(SDL_LIBS)
+
+$(BUILD_DIR)/rd-asm-stub: $(ASM_DIR)/asm_sim.cpp $(ASM_DEPS) $(BUILD_DIR)/sim_stub.o
+	$(ASM_CXX) $(ASM_DIR)/asm_sim.cpp $(ASM_COMMON) $(BUILD_DIR)/sim_stub.o -o $@
+
+# Headless: native logic and asm/app.s on the stub backend, same pixel hash.
+asm-check: $(BUILD_DIR)/rd-stub $(BUILD_DIR)/rd-asm-stub
+	@native=$$(./$(BUILD_DIR)/rd-stub) && sim=$$(./$(BUILD_DIR)/rd-asm-stub $(ASM_DIR)/app.s) && \
+	echo "native: $$native" && echo "asm:    $$sim" && \
+	if [ "$$native" = "$$sim" ]; then echo "asm-check: OK"; else echo "asm-check: MISMATCH"; exit 1; fi
+
+asm-stats: $(BUILD_DIR)/rd-asm-stub
+	./$(BUILD_DIR)/rd-asm-stub $(ASM_DIR)/app.s --stats
+
 $(BUILD_DIR):
 	mkdir -p $(BUILD_DIR)
 
