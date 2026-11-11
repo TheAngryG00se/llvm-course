@@ -131,29 +131,65 @@ jit-check: $(BUILD_DIR)/rd-stub $(BUILD_DIR)/rd-jit-stub
 	echo "native: $$native" && echo "jit:    $$jit" && \
 	if [ "$$native" = "$$jit" ]; then echo "jit-check: OK"; else echo "jit-check: MISMATCH"; exit 1; fi
 
-# RD ISA (asm/ISA.md): app() rewritten in our own assembler (asm/app.s) and
-# an interpreter that runs it by calling the instruction-emulating functions.
+# RD ISA (asm/ISA.md): app() rewritten in our own assembler (asm/app.s).
+#   rd-asm            interpreter, every instruction is a do_<NAME> call
+#   rd-asm2ir-ext     ASM2IR: do_<NAME> calls + IR control flow, run in MCJIT
+#   rd-asm2ir-full    ASM2IR: IR for every instruction, run in MCJIT
+#   rd-asm-native     the rd-asm2ir-full module compiled ahead of time by clang
 # -ffp-contract=off: keeps a*b+c two roundings, bit-exact with native -O2.
-.PHONY: asm-sim asm-check asm-stats
+.PHONY: asm-sim asm2ir asm-native asm-check asm-stats
 
 ASM_DIR := asm
 ASM_CXX := clang++ -std=c++17 -O2 -Wall -Wextra -ffp-contract=off $(INCLUDES)
-ASM_COMMON := $(ASM_DIR)/asm_parser.cpp $(ASM_DIR)/machine.cpp
-ASM_DEPS := $(ASM_COMMON) $(ASM_DIR)/isa.h $(ASM_DIR)/asm_parser.h $(ASM_DIR)/machine.h
+# LLVM headers are built with -fno-exceptions; the parser uses exceptions,
+# so the shared part is compiled separately.
+ASM2IR_CXX := clang++ $(LLVM_CXXFLAGS) -std=c++17 -O2 -Wall $(INCLUDES)
+ASM_HDRS := $(ASM_DIR)/isa.h $(ASM_DIR)/asm_parser.h $(ASM_DIR)/machine.h
+ASM_OBJS := $(BUILD_DIR)/asm_parser.o $(BUILD_DIR)/machine.o
+ASM2IR_DEPS := $(ASM_DIR)/asm2ir.cpp $(ASM_DIR)/asm2ir.h $(ASM_OBJS) $(ASM_HDRS)
 
 asm-sim: $(BUILD_DIR)/rd-asm
+asm2ir: $(BUILD_DIR)/rd-asm2ir-ext $(BUILD_DIR)/rd-asm2ir-full
+asm-native: $(BUILD_DIR)/rd-asm-native
 
-$(BUILD_DIR)/rd-asm: $(ASM_DIR)/asm_sim.cpp $(ASM_DEPS) $(BUILD_DIR)/app_sdl.o
-	$(ASM_CXX) $(ASM_DIR)/asm_sim.cpp $(ASM_COMMON) $(BUILD_DIR)/app_sdl.o -o $@ $(SDL_LIBS)
+$(ASM_OBJS): $(BUILD_DIR)/%.o: $(ASM_DIR)/%.cpp $(ASM_HDRS) | $(BUILD_DIR)
+	$(ASM_CXX) -c $< -o $@
 
-$(BUILD_DIR)/rd-asm-stub: $(ASM_DIR)/asm_sim.cpp $(ASM_DEPS) $(BUILD_DIR)/sim_stub.o
-	$(ASM_CXX) $(ASM_DIR)/asm_sim.cpp $(ASM_COMMON) $(BUILD_DIR)/sim_stub.o -o $@
+# <tool> links the SDL backend, <tool>-stub the headless one.
+$(BUILD_DIR)/rd-asm: $(ASM_DIR)/asm_sim.cpp $(ASM_OBJS) $(ASM_HDRS) $(BUILD_DIR)/app_sdl.o
+	$(ASM_CXX) $< $(ASM_OBJS) $(BUILD_DIR)/app_sdl.o -o $@ $(SDL_LIBS)
 
-# Headless: native logic and asm/app.s on the stub backend, same pixel hash.
-asm-check: $(BUILD_DIR)/rd-stub $(BUILD_DIR)/rd-asm-stub
-	@native=$$(./$(BUILD_DIR)/rd-stub) && sim=$$(./$(BUILD_DIR)/rd-asm-stub $(ASM_DIR)/app.s) && \
-	echo "native: $$native" && echo "asm:    $$sim" && \
-	if [ "$$native" = "$$sim" ]; then echo "asm-check: OK"; else echo "asm-check: MISMATCH"; exit 1; fi
+$(BUILD_DIR)/rd-asm-stub: $(ASM_DIR)/asm_sim.cpp $(ASM_OBJS) $(ASM_HDRS) $(BUILD_DIR)/sim_stub.o
+	$(ASM_CXX) $< $(ASM_OBJS) $(BUILD_DIR)/sim_stub.o -o $@
+
+$(BUILD_DIR)/rd-asm2ir-ext $(BUILD_DIR)/rd-asm2ir-full: $(BUILD_DIR)/rd-asm2ir-%: $(ASM_DIR)/asm2ir_%.cpp $(ASM2IR_DEPS) $(BUILD_DIR)/app_sdl.o
+	$(ASM2IR_CXX) $< $(ASM_DIR)/asm2ir.cpp $(ASM_OBJS) $(BUILD_DIR)/app_sdl.o -o $@ $(LLVM_LIBS) $(SDL_LIBS)
+
+$(BUILD_DIR)/rd-asm2ir-ext-stub $(BUILD_DIR)/rd-asm2ir-full-stub: $(BUILD_DIR)/rd-asm2ir-%-stub: $(ASM_DIR)/asm2ir_%.cpp $(ASM2IR_DEPS) $(BUILD_DIR)/sim_stub.o
+	$(ASM2IR_CXX) $< $(ASM_DIR)/asm2ir.cpp $(ASM_OBJS) $(BUILD_DIR)/sim_stub.o -o $@ $(LLVM_LIBS)
+
+$(BUILD_DIR)/app-asm.ll: $(ASM_DIR)/app.s $(BUILD_DIR)/rd-asm2ir-full-stub
+	./$(BUILD_DIR)/rd-asm2ir-full-stub $< --dump=$@ --no-run
+
+$(BUILD_DIR)/rd-asm-native: $(BUILD_DIR)/app-asm.ll src/main.c $(BUILD_DIR)/app_sdl.o
+	$(CC) -O2 $^ -o $@ $(SDL_LIBS)
+
+$(BUILD_DIR)/rd-asm-native-stub: $(BUILD_DIR)/app-asm.ll src/main.c $(BUILD_DIR)/sim_stub.o
+	$(CC) -O2 $^ -o $@
+
+# Headless: native logic and every way of running asm/app.s on the stub
+# backend must print the same pixel hash.
+ASM_CHECK := rd-asm-stub rd-asm2ir-ext-stub rd-asm2ir-full-stub rd-asm-native-stub
+
+asm-check: $(BUILD_DIR)/rd-stub $(addprefix $(BUILD_DIR)/,$(ASM_CHECK))
+	@native=$$(./$(BUILD_DIR)/rd-stub); status=0; \
+	printf '%-22s %s\n' "native:" "$$native"; \
+	for tool in $(ASM_CHECK); do \
+	  out=$$(./$(BUILD_DIR)/$$tool $(ASM_DIR)/app.s 2>/dev/null); \
+	  printf '%-22s %s\n' "$$tool:" "$$out"; \
+	  [ "$$out" = "$$native" ] || status=1; \
+	done; \
+	if [ $$status = 0 ]; then echo "asm-check: OK"; else echo "asm-check: MISMATCH"; exit 1; fi
 
 asm-stats: $(BUILD_DIR)/rd-asm-stub
 	./$(BUILD_DIR)/rd-asm-stub $(ASM_DIR)/app.s --stats

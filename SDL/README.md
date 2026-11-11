@@ -42,10 +42,18 @@ lifetime/noalias hint intrinsics are not rebuilt.
 [asm/ISA.md](asm/ISA.md) describes an instruction set derived from the trace
 statistics; [asm/app.s](asm/app.s) is the logic module rewritten in it.
 
+| Tool | How `app.s` runs |
+|---|---|
+| `build/rd-asm` | interpreter: every instruction is a call to its `do_<NAME>` ([asm_sim.cpp](asm/asm_sim.cpp)) |
+| `build/rd-asm2ir-ext` | ASM2IR: `do_<NAME>` calls, control flow as IR, MCJIT ([asm2ir_ext.cpp](asm/asm2ir_ext.cpp)) |
+| `build/rd-asm2ir-full` | ASM2IR: IR for every instruction, MCJIT ([asm2ir_full.cpp](asm/asm2ir_full.cpp)) |
+| `build/rd-asm-native` | the `rd-asm2ir-full` module compiled by clang and linked with the SDL backend |
+
 ```
-make asm-sim                  # build build/rd-asm (interpreter, SDL backend)
-./build/rd-asm asm/app.s      # optional --stats: dynamic opcode counts
-make asm-check                # headless: native vs app.s pixel hash must match
+make asm-sim && ./build/rd-asm asm/app.s           # optional --stats: opcode counts
+make asm2ir && ./build/rd-asm2ir-full asm/app.s    # also: --dump=out.ll, --no-run
+make asm-native && ./build/rd-asm-native
+make asm-check     # headless: native logic and all four must print the same pixel hash
 ```
 
 ## Controls
@@ -65,5 +73,5 @@ src/
 └── logic/        # Gray-Scott simulation
 trace/            # IR use-trace pass, runtime, analysis and collected stats
 irgen/            # ir2cpp (IR -> IRBuilder C++), generated app_ir_gen.cpp, stub backend
-asm/              # RD ISA: description, app.s, assembler, interpreter
+asm/              # RD ISA: description, app.s, assembler, interpreter, ASM2IR
 ```
