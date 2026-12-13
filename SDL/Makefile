@@ -194,6 +194,41 @@ asm-check: $(BUILD_DIR)/rd-stub $(addprefix $(BUILD_DIR)/,$(ASM_CHECK))
 asm-stats: $(BUILD_DIR)/rd-asm-stub
 	./$(BUILD_DIR)/rd-asm-stub $(ASM_DIR)/app.s --stats
 
+# RD source language: parser + LLVM IRBuilder, with a choice of sim.h backend.
+.PHONY: frontend frontend-ir frontend-check
+
+FRONTEND_DIR := frontend
+FRONTEND_APP := $(FRONTEND_DIR)/gray_scott.rd
+FRONTEND_OBJ := $(addprefix $(BUILD_DIR)/rdlang-,parser.o codegen.o main.o)
+FRONTEND_CXX := clang++ $(filter-out -I%,$(LLVM_CXXFLAGS)) \
+                $(patsubst -I%,-isystem %,$(filter -I%,$(LLVM_CXXFLAGS))) \
+                -std=c++17 -fexceptions -O2 $(WARN) $(INCLUDES)
+
+frontend: $(BUILD_DIR)/rd-lang
+frontend-ir: $(BUILD_DIR)/gray_scott.ll
+
+$(FRONTEND_OBJ): $(BUILD_DIR)/rdlang-%.o: $(FRONTEND_DIR)/%.cpp $(FRONTEND_DIR)/language.h src/app/sim.h | $(BUILD_DIR)
+	$(FRONTEND_CXX) -c $< -o $@
+
+$(BUILD_DIR)/rd-lang: $(FRONTEND_OBJ) $(BUILD_DIR)/app_sdl.o
+	clang++ $^ -o $@ $(LLVM_LIBS) $(SDL_LIBS)
+
+$(BUILD_DIR)/rd-lang-stub: $(FRONTEND_OBJ) $(BUILD_DIR)/sim_stub.o
+	clang++ $^ -o $@ $(LLVM_LIBS)
+
+$(BUILD_DIR)/gray_scott.ll: $(FRONTEND_APP) $(BUILD_DIR)/rd-lang-stub
+	./$(BUILD_DIR)/rd-lang-stub --dump=$@ --no-run $<
+
+$(BUILD_DIR)/lang_test_stub.o: $(FRONTEND_DIR)/tests/sim_test.c src/app/sim.h | $(BUILD_DIR)
+	$(CC) $(CSTD) $(WARN) $(INCLUDES) -c $< -o $@
+
+$(BUILD_DIR)/rd-lang-test: $(FRONTEND_OBJ) $(BUILD_DIR)/lang_test_stub.o
+	clang++ $^ -o $@ $(LLVM_LIBS)
+
+frontend-check: $(BUILD_DIR)/rd-lang-test $(BUILD_DIR)/rd-lang-stub $(BUILD_DIR)/rd-stub $(BUILD_DIR)/gray_scott.ll
+	python3 $(FRONTEND_DIR)/tests/check.py $(BUILD_DIR)/rd-lang-test $(BUILD_DIR)/rd-lang-stub $(BUILD_DIR)/rd-stub $(FRONTEND_APP)
+	llvm-as -o /dev/null $(BUILD_DIR)/gray_scott.ll
+
 $(BUILD_DIR):
 	mkdir -p $(BUILD_DIR)
 
