@@ -56,6 +56,23 @@ make asm-native && ./build/rd-asm-native
 make asm-check     # headless: native logic and all four must print the same pixel hash
 ```
 
+### RD source language
+
+The [language example](frontend/gray_scott.rd) implements Gray–Scott with
+typed scalars, fixed-size fields and a row-major `cells` loop. The C++
+frontend parses the program, checks types and emits LLVM IR using IRBuilder.
+MCJIT runs `fn app()` with the existing `sim.h` backend.
+
+```sh
+make frontend
+./build/rd-lang frontend/gray_scott.rd
+make frontend-ir      # writes build/gray_scott.ll
+make frontend-check   # language tests and headless comparison with C
+```
+
+See the [RD grammar and language reference](frontend/README.md) for the full
+syntax, the mapping to the ISA and the test examples.
+
 ## Controls
 
 | Key     | Action              |
@@ -74,4 +91,5 @@ src/
 trace/            # IR use-trace pass, runtime, analysis and collected stats
 irgen/            # ir2cpp (IR -> IRBuilder C++), generated app_ir_gen.cpp, stub backend
 asm/              # RD ISA: description, app.s, assembler, interpreter, ASM2IR
+frontend/         # RD source language: compiler, Gray–Scott program and tests
 ```
